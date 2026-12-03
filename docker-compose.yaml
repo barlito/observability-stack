@@ -50,7 +50,7 @@ services:
             - traefik_traefik_proxy
 
     loki:
-        image: grafana/loki:3.4
+        image: grafana/loki:3.7
         command: -config.file=/etc/loki/loki.yml
         volumes:
             - ./loki:/etc/loki
