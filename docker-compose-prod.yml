@@ -14,24 +14,9 @@ services:
             replicas: 1
             update_config:
                 order: stop-first
-            labels:
-                - traefik.enable=true
-
-                - traefik.http.services.obs_prometheus.loadbalancer.server.port=9090
-
-                - traefik.http.routers.obs_prometheus.rule=Host(`prometheus.barlito.fr`)
-                - traefik.http.routers.obs_prometheus.entrypoints=http
-                - traefik.http.routers.obs_prometheus.middlewares=redirect-to-https@file
-
-                - traefik.http.routers.obs_prometheus-secure.rule=Host(`prometheus.barlito.fr`)
-                - traefik.http.routers.obs_prometheus-secure.entrypoints=https
-                - traefik.http.routers.obs_prometheus-secure.tls=true
-                - traefik.http.routers.obs_prometheus-secure.tls.certresolver=letsencrypt
-                - traefik.http.routers.obs_prometheus-secure.middlewares=authelia-auth@file,security-headers@file
         networks:
             - obs_internal
             - obs_query
-            - traefik_traefik_proxy
 
     grafana:
         image: grafana/grafana:13.3
