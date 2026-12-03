@@ -100,7 +100,7 @@ Any change to a config file produces new config objects (`obs_prometheus_cfg_<ha
 | Network | Scope | Members |
 |---------|-------|---------|
 | `obs_internal` | **Private** to the stack | Prometheus, Grafana, Loki, Tempo, Alloy, exporters. Not reachable from app stacks. |
-| `obs_ingest` | **Shared** with app stacks | **Alloy only**, aliased `otlp`. Apps join it to push traces; Alloy also exposes its debug UI (`:12345`) there. Real name: `obs_obs_ingest` (stack `obs` prefix). |
+| `obs_ingest` | **Shared** with app stacks | **Alloy only**, aliased `otlp`. Apps join it to push traces; Alloy also exposes its debug UI (`:12345`) there. Real name in prod: `observability-stack_obs_ingest` (prefixed with the compose project, i.e. the checkout directory). |
 | `obs_query` | **Shared** with ops-mcp | **Loki, Prometheus, Tempo only.** Fixed name `obs_query`; ops-mcp joins it as an external network to query them. |
 | `traefik_traefik_proxy` | External (traefik-base) | Services exposed through Traefik. |
 
@@ -176,7 +176,7 @@ services:
 networks:
   carapp_internal:
   obs_ingest:
-    name: obs_obs_ingest
+    name: observability-stack_obs_ingest
     external: true
 ```
 
@@ -212,7 +212,7 @@ OTEL_PROPAGATORS=tracecontext,baggage
 Generate a few traces from any host on the `obs_ingest` network:
 
 ```bash
-docker run --rm --network obs_obs_ingest \
+docker run --rm --network observability-stack_obs_ingest \
   ghcr.io/open-telemetry/opentelemetry-collector-contrib/telemetrygen:latest \
   traces --otlp-endpoint otlp:4318 --otlp-http --traces 10 --service test-tempo
 ```
@@ -221,7 +221,7 @@ Then in Grafana → Explore → Tempo → Search, filter by service name `test-t
 
 ## Security notes
 
-- Alloy and Dozzle reach the Docker API through the read-only `docker-socket-proxy` (containers, networks, events, info; no writes). cAdvisor keeps a direct read-only socket mount, the one documented exception.
+- Alloy and Dozzle reach the Docker API through the read-only `docker-socket-proxy` (containers, networks, events, info; no writes). cAdvisor keeps direct mounts of the Docker and containerd (prod) sockets, the one documented exception. Both are root-equivalent: `:ro` does not restrict API calls.
 - Loki, Prometheus and Tempo are reachable from `obs_internal` and `obs_query`. Residual risk: `obs_query` is attachable, so any stack declaring it can reach Loki push, Prometheus remote write and Tempo. Prometheus is not on `traefik_traefik_proxy`: its remote-write receiver has no authentication.
 - Alloy's debug UI (`:12345`) is reachable from `obs_ingest`.
 - Secrets in logs are masked at ingestion (see Redaction).
@@ -249,6 +249,6 @@ Image tags are pinned on the minor and patches float, except where upstream publ
 
 ## Rollback
 
-Redeploy the previous master sha: `git checkout <sha> && make deploy.prod`, or run the deploy workflow on that ref. Volumes are untouched. After a rollback Prometheus scrapes again and series lose the remote-write labels (`server`, `service_name`, ...); the legacy `stack`/`service` log labels are kept in both directions. Detect a failure fast with `up` in Grafana, the provisioned dashboards, and Loki ingestion (`sum(rate({server="ovh-prod-1"}[1m]))`).
+Revert on `master` and run the deploy workflow (the `production` environment only accepts `master` and `v*` tags), or run `make deploy.prod` from the previous sha with `DOCKER_HOST` set. Volumes are untouched. After a rollback Prometheus scrapes again and series lose the remote-write labels (`server`, `service_name`, ...); the legacy `stack`/`service` log labels are kept in both directions. Detect a failure fast with `up` in Grafana, the provisioned dashboards, and Loki ingestion (`sum(rate({server="ovh-prod-1"}[1m]))`).
 
 `obs_query` stays after a rollback (`docker stack deploy` does not prune networks; harmless). During a deploy Alloy may get 404s from Prometheus until the receiver flag is live, so a few samples can be lost. The Loki `service_name` of the Traefik access log changes from `traefik` to `traefik_traefik`, which matters for the Loki dashboard variable.
