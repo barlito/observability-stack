@@ -217,6 +217,8 @@ services:
             # the host) and cannot practically go through the TCP socket-proxy.
             # It is not network-exposed (obs_internal only, no Traefik labels).
             - /var/run/docker.sock:/var/run/docker.sock:ro
+            # Required with Docker's containerd image store: without it no container is reported.
+            - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
             - /sys:/sys:ro
             - /var/lib/docker/:/var/lib/docker:ro
             - /dev/disk/:/dev/disk:ro
