@@ -110,7 +110,7 @@ services:
                     - otlp
 
     dozzle:
-        image: amir20/dozzle:v11.5
+        image: amir20/dozzle:v11.6
         environment:
             # Reads Remote-User/Remote-Email/Remote-Name headers set by Authelia
             DOZZLE_AUTH_PROVIDER: forward-proxy
