@@ -24,7 +24,7 @@ Everything is pre-wired: datasources and dashboards are provisioned automaticall
 | Service | Local | Prod |
 |---------|-------|------|
 | **Grafana** | `grafana.local.barlito.fr` | `grafana.barlito.fr` |
-| **Prometheus** | `prometheus.local.barlito.fr` | `prometheus.barlito.fr` |
+| **Prometheus** | not exposed (query it through Grafana) | not exposed (query it through Grafana) |
 | **Dozzle** | `dozzle.local.barlito.fr` | `dozzle.barlito.fr` |
 | **Alloy** (debug UI) | `alloy.local.barlito.fr` | `alloy.barlito.fr` |
 | **Loki** | Internal only (overlay) | Internal only (overlay) |
@@ -111,7 +111,6 @@ An application stack that joins `obs_ingest` reaches Alloy only (OTLP `4317`/`43
 | Service | Auth method |
 |---------|-------------|
 | Grafana | Authelia forwardAuth + auth proxy (auto-login as server admin) |
-| Prometheus | Authelia forwardAuth |
 | Dozzle | Authelia forwardAuth + forward-proxy (auto-login) |
 | Alloy (debug UI) | Authelia forwardAuth |
 | Loki / Tempo | Not exposed (internal only) |
@@ -223,7 +222,7 @@ Then in Grafana → Explore → Tempo → Search, filter by service name `test-t
 ## Security notes
 
 - Alloy and Dozzle reach the Docker API through the read-only `docker-socket-proxy` (containers, networks, events, info; no writes). cAdvisor keeps a direct read-only socket mount, the one documented exception.
-- Loki, Prometheus and Tempo are reachable from `obs_internal` and `obs_query`. Residual risk: `obs_query` is attachable, so any stack declaring it can reach Loki push, Prometheus remote write and Tempo; Prometheus also stays on `traefik_traefik_proxy` (UI), so any container on that network can POST `/api/v1/write`. Topology unchanged for now.
+- Loki, Prometheus and Tempo are reachable from `obs_internal` and `obs_query`. Residual risk: `obs_query` is attachable, so any stack declaring it can reach Loki push, Prometheus remote write and Tempo. Prometheus is not on `traefik_traefik_proxy`: its remote-write receiver has no authentication.
 - Alloy's debug UI (`:12345`) is reachable from `obs_ingest`.
 - Secrets in logs are masked at ingestion (see Redaction).
 
