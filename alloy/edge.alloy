@@ -99,6 +99,12 @@ loki.source.file "traefik_access" {
 loki.process "redact" {
 	forward_to = [loki.write.default.receiver]
 
+	// Loki rejects samples older than 7 days: a restarted tailer replays the last line of quiet containers.
+	stage.drop {
+		older_than          = "167h"
+		drop_counter_reason = "too_old"
+	}
+
 	// scheme://user:password@host
 	stage.replace {
 		expression = "://[^:/\\s@]*:([^@\\s/]+)@"
