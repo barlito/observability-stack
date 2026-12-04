@@ -308,7 +308,7 @@ make alerts.test             # Alert expressions (promtool) and Grafana provisio
 - **Loki**: 30 days (compactor purges expired chunks)
 - **Tempo**: 7 days
 
-Image tags are pinned on the minor and patches float, except where upstream publishes no minor tag (Prometheus, Tempo, Alloy, node-exporter, cAdvisor, docker-socket-proxy): those use an exact patch tag, bumped by hand.
+Image tags are pinned on the minor and patches float, except where upstream publishes no minor tag (Prometheus, Tempo, Alloy, node-exporter, cAdvisor): those use an exact patch tag, bumped by hand.
 
 ## Rollback
 
