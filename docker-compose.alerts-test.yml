@@ -1,0 +1,56 @@
+# Isolated alerting check (`make alerts.test`): Grafana with a webhook URL secret and with the unset placeholder.
+x-grafana: &grafana
+    extends:
+        file: docker-compose.yaml
+        service: grafana
+    environment: !override
+        GF_AUTH_ANONYMOUS_ENABLED: "true"
+        GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes: !override
+        - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
+        - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting
+    deploy: !reset null
+    networks: !override [default]
+    depends_on:
+        - prometheus
+
+services:
+    prometheus:
+        extends:
+            file: docker-compose.yaml
+            service: prometheus
+        volumes: !override
+            - ./prometheus:/etc/prometheus
+        networks: !override [default]
+
+    grafana-hook:
+        <<: *grafana
+        secrets: !override
+            - source: webhook_url
+              target: discord_webhook_url
+
+    grafana-placeholder:
+        <<: *grafana
+        secrets: !override
+            - source: placeholder_url
+              target: discord_webhook_url
+
+    tester:
+        image: alpine:3.24
+        profiles: [test]
+        volumes:
+            - ./tests/alerts/test.sh:/test.sh:ro
+        entrypoint: ["sh", "/test.sh"]
+        networks:
+            default:
+                aliases:
+                    - tester
+        depends_on:
+            - grafana-hook
+            - grafana-placeholder
+
+secrets: !override
+    webhook_url:
+        file: ./tests/alerts/webhook.url
+    placeholder_url:
+        file: ./tests/alerts/placeholder.url

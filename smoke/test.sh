@@ -59,6 +59,8 @@ retry "Prometheus up{server=local,job=node-exporter} = 1" prom_has 'up{server="l
 retry "Prometheus up{server=local,job=integrations/self} = 1" prom_has 'up{server="local",job="integrations/self"} == 1'
 retry "cAdvisor swarm labels mapped to canonical labels" \
 	prom_has 'container_memory_working_set_bytes{server="local",service_namespace="carapp",service_name="carapp_php",container="carapp_php.1.abc"}'
+retry "alert rule series carry server, host_name and service_name" \
+	prom_has 'container_last_seen{server="local",host_name="smoke-host",service_name="carapp_php"} and container_start_time_seconds{server="local",host_name="smoke-host",service_name="carapp_php"}'
 retry "cAdvisor compose labels mapped to canonical labels" \
 	prom_has 'container_memory_working_set_bytes{server="local",service_namespace="proj",service_name="proj_web"}'
 

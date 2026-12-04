@@ -30,8 +30,14 @@ services:
         volumes:
             - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
             - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards
+            - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting
             - ./grafana/dashboards:/var/lib/grafana/dashboards
             - grafana_data:/var/lib/grafana
+        secrets:
+            - source: discord_webhook_url
+              target: discord_webhook_url
+              uid: "472"
+              mode: 0400
         deploy:
             labels:
                 - traefik.enable=true
@@ -208,6 +214,12 @@ services:
             sleep 5; done'
         networks:
             - obs_internal
+
+# Webhook URL as a secret file (env is readable through the Docker API); the Makefile names it after a hash of the value.
+secrets:
+    discord_webhook_url:
+        external: true
+        name: ${DISCORD_WEBHOOK_SECRET_NAME:-obs_discord_webhook_unset}
 
 volumes:
     prom_data:

@@ -15,4 +15,5 @@ jobs:
       require-tag: false
       images: ""
       submodules: false
+      optional-env-secrets: DISCORD_WEBHOOK_URL
     secrets: inherit

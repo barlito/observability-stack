@@ -1,14 +1,24 @@
 stack_name=obs
 smoke_project=obs-smoke
 compose_smoke=docker compose -p $(smoke_project) -f docker-compose.smoke.yml
+compose_alerts=docker compose -p obs-alerts -f docker-compose.alerts-test.yml
 
 # Image of a service in compose file $$f, so tags are defined once per file.
 image=$$(docker compose -f $$f config --images 2>/dev/null | grep '$(1)')
 
+# Immutable Swarm secret named after a hash of the webhook URL; the placeholder keeps Grafana starting when it is unset.
+define discord_secret
+DISCORD_WEBHOOK_SECRET_NAME=$$(printf %s "$${DISCORD_WEBHOOK_URL:-unset}" | scripts/ensure-secret.sh obs_discord_webhook)
+endef
+
+# Compose renders `published` and `mode` as strings, the stack schema wants numbers.
+stack_sed=sed '/^name:/d; s/published: "\([0-9]*\)"/published: \1/g; s/mode: "\([0-9]*\)"/mode: \1/g'
+
 .PHONY: deploy
 deploy:
 	docker compose pull || true
-	docker compose config | sed '/^name:/d; s/published: "\([0-9]*\)"/published: \1/g' | docker stack deploy -c - $(stack_name)
+	$(discord_secret) && export DISCORD_WEBHOOK_SECRET_NAME && \
+	  docker compose config | $(stack_sed) | docker stack deploy -c - $(stack_name)
 
 .PHONY: undeploy
 undeploy:
@@ -22,13 +32,14 @@ restart:
 
 # CONFIG_VERSION = hash of every config file, injected into the Swarm config
 # names so a content change rolls out cleanly (see docker-compose-prod.yml).
-CONFIG_VERSION := $(shell cat prometheus/prometheus.yml loki/loki.yml tempo/tempo.yml alloy/edge.alloy grafana/provisioning/datasources/datasources.yml grafana/provisioning/dashboards/dashboards.yml grafana/dashboards/*.json | sha1sum | cut -c1-10)
+CONFIG_VERSION := $(shell cat prometheus/prometheus.yml loki/loki.yml tempo/tempo.yml alloy/edge.alloy grafana/provisioning/datasources/datasources.yml grafana/provisioning/dashboards/dashboards.yml grafana/provisioning/alerting/alerting.yml grafana/provisioning/alerting/rules.yml grafana/dashboards/*.json | sha1sum | cut -c1-10)
 export CONFIG_VERSION
 
 .PHONY: deploy.prod
 deploy.prod:
 	docker compose -f docker-compose-prod.yml pull
-	docker compose -f docker-compose-prod.yml config | sed '/^name:/d; s/published: "\([0-9]*\)"/published: \1/g' | docker stack deploy --detach=false -c - $(stack_name)
+	$(discord_secret) && export DISCORD_WEBHOOK_SECRET_NAME && \
+	  docker compose -f docker-compose-prod.yml config | $(stack_sed) | docker stack deploy --detach=false -c - $(stack_name)
 
 .PHONY: restart.prod
 restart.prod:
@@ -61,4 +72,18 @@ smoke:
 	$(compose_smoke) run --rm tester; rc=$$?; \
 	if [ $$rc -ne 0 ]; then $(compose_smoke) logs --tail 40 alloy loki tempo; fi; \
 	$(compose_smoke) --profile test down --volumes 2>&1 | grep -v 'level=warning'; \
+	exit $$rc
+
+# promtool tests of the rule expressions, then throwaway Grafana + Prometheus loading the real provisioning files.
+.PHONY: alerts.test
+alerts.test:
+	@set -e; \
+	f=docker-compose.yaml; generated=tests/alerts/rules.generated.yml; \
+	docker run --rm -v $(CURDIR)/grafana/provisioning/alerting:/a:ro alpine:3.24 sh -c 'apk add -q yq-go >/dev/null 2>&1 && yq "{\"groups\":[{\"name\":\"obs\",\"rules\":[.groups[].rules[] | {\"alert\": .title, \"expr\": \"(\" + .data[0].model.expr + \") > 0\", \"for\": .for}]}]}" /a/rules.yml' > $$generated; \
+	docker run --rm --entrypoint promtool -v $(CURDIR)/tests/alerts:/t:ro $(call image,prom/prometheus) test rules /t/rules.test.yml || { rm -f $$generated; exit 1; }; \
+	rm -f $$generated; \
+	$(compose_alerts) up -d --quiet-pull 2>&1 | grep -v 'level=warning' || true; \
+	rc=0; $(compose_alerts) run --rm --use-aliases tester || rc=$$?; \
+	if [ $$rc -ne 0 ]; then $(compose_alerts) logs --tail 40 grafana-hook grafana-placeholder; fi; \
+	$(compose_alerts) --profile test down --volumes 2>&1 | grep -v 'level=warning' || true; \
 	exit $$rc

@@ -37,9 +37,18 @@ services:
             GF_SECURITY_STRICT_TRANSPORT_SECURITY: "true"
         volumes:
             - grafana_data:/var/lib/grafana
+        secrets:
+            - source: discord_webhook_url
+              target: discord_webhook_url
+              uid: "472"
+              mode: 0400
         configs:
             - source: obs_gf_datasources
               target: /etc/grafana/provisioning/datasources/datasources.yml
+            - source: obs_gf_alerting
+              target: /etc/grafana/provisioning/alerting/alerting.yml
+            - source: obs_gf_alert_rules
+              target: /etc/grafana/provisioning/alerting/rules.yml
             - source: obs_gf_dashprovider
               target: /etc/grafana/provisioning/dashboards/dashboards.yml
             - source: obs_gf_dash_node
@@ -275,6 +284,12 @@ configs:
     obs_gf_datasources:
         file: ./grafana/provisioning/datasources/datasources.yml
         name: obs_gf_datasources_${CONFIG_VERSION:-dev}
+    obs_gf_alerting:
+        file: ./grafana/provisioning/alerting/alerting.yml
+        name: obs_gf_alerting_${CONFIG_VERSION:-dev}
+    obs_gf_alert_rules:
+        file: ./grafana/provisioning/alerting/rules.yml
+        name: obs_gf_alert_rules_${CONFIG_VERSION:-dev}
     obs_gf_dashprovider:
         file: ./grafana/provisioning/dashboards/dashboards.yml
         name: obs_gf_dashprovider_${CONFIG_VERSION:-dev}
@@ -293,6 +308,12 @@ configs:
     obs_gf_dash_traefik:
         file: ./grafana/dashboards/traefik.json
         name: obs_gf_dash_traefik_${CONFIG_VERSION:-dev}
+
+# Webhook URL as a secret file (env is readable through the Docker API); the Makefile names it after a hash of the value.
+secrets:
+    discord_webhook_url:
+        external: true
+        name: ${DISCORD_WEBHOOK_SECRET_NAME:-obs_discord_webhook_unset}
 
 volumes:
     prom_data:
