@@ -230,7 +230,7 @@ Grafana alerting is provisioned from files (`grafana/provisioning/alerting/`), n
 
 ### Rules
 
-All rules are in one group (`obs`, folder `Alerts`, evaluated every minute). Series without the `server` label (legacy, kept 30 days) are ignored with `server!=""`. `noDataState` is `OK` everywhere: the expressions return nothing when healthy, so no data means no problem. A broken query or an unreachable Prometheus is reported through `execErrState: Error` (a `DatasourceError` alert, one message for all rules).
+All rules are in one group (`obs`, folder `Alerts`, evaluated every minute). Series without the `server` label (legacy, kept 30 days) are ignored with `server!=""`. `noDataState` is `OK` everywhere: the expressions return nothing when healthy, so no data means no problem. A broken query or an unreachable Prometheus is reported through `execErrState: Error` (a `DatasourceError` alert, which may come as several messages while rules fail one after the other).
 
 | Rule | Fires when | For | Severity |
 |------|-----------|-----|----------|
