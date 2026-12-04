@@ -165,6 +165,8 @@ services:
                 - traefik.http.routers.obs_alloy-secure.middlewares=authelia-auth@file,security-headers@file
         networks:
             obs_internal:
+            # reaches the docker-socket-proxy
+            obs_docker:
             traefik_traefik_proxy:
             # The only obs network application stacks join: apps reach Alloy as
             # `otlp` (4317/4318) and nothing else.
@@ -201,8 +203,9 @@ services:
                 - traefik.http.routers.obs_dozzle-secure.tls.certresolver=letsencrypt
                 - traefik.http.routers.obs_dozzle-secure.middlewares=authelia-auth@file,security-headers@file
         networks:
-            # obs_internal added so Dozzle can reach the docker-socket-proxy
-            - obs_internal
+            # obs_docker only: Dozzle reaches the docker-socket-proxy and nothing
+            # else of the stack (it trusts a Remote-User header)
+            - obs_docker
             - traefik_admin_edge
 
     node-exporter:
@@ -272,7 +275,7 @@ services:
                 constraints:
                     - node.role == manager
         networks:
-            - obs_internal
+            - obs_docker
 
 # Config files shipped inside the Swarm (raft store) at deploy time — nothing
 # lives on the server filesystem. Names are suffixed with CONFIG_VERSION (a hash
@@ -341,6 +344,10 @@ networks:
     # application or other service may join it.
     traefik_admin_edge:
         external: true
+    # Docker API access: docker-socket-proxy, Alloy and Dozzle only. Keeps Dozzle
+    # (header-trusting) off obs_internal. Nothing else may join.
+    obs_docker:
+        driver: overlay
     # Private stack network: Prometheus, Grafana, Loki, Tempo, exporters. Not
     # reachable from application stacks.
     obs_internal:
