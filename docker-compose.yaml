@@ -135,6 +135,12 @@ services:
             # instead of bind-mounting the raw socket (which :ro does NOT secure).
             DOZZLE_REMOTE_HOST: tcp://dockerproxy:2375
         deploy:
+            update_config:
+                # Dozzle may exit while dockerproxy restarts: retry instead of pausing the deploy
+                failure_action: continue
+            restart_policy:
+                condition: on-failure
+                delay: 3s
             labels:
                 - traefik.enable=true
                 # The service is only on traefik_admin_edge, tell Traefik to use it
