@@ -6,19 +6,18 @@ compose_alerts=docker compose -p obs-alerts -f docker-compose.alerts-test.yml
 # Image of a service in compose file $$f, so tags are defined once per file.
 image=$$(docker compose -f $$f config --images 2>/dev/null | grep '$(1)')
 
-# Swarm secrets are immutable: the webhook URL lives in one named after a hash of its value.
-# DISCORD_WEBHOOK_URL unset or empty gives a placeholder, so Grafana still starts (notifications then fail).
+# Immutable Swarm secret named after a hash of the webhook URL; the placeholder keeps Grafana starting when it is unset.
 define discord_secret
 DISCORD_WEBHOOK_SECRET_NAME=$$(printf %s "$${DISCORD_WEBHOOK_URL:-unset}" | scripts/ensure-secret.sh obs_discord_webhook)
 endef
 
-# Compose renders numeric `published` ports and secret `mode` as strings, which the stack schema rejects.
+# Compose renders `published` and `mode` as strings, the stack schema wants numbers.
 stack_sed=sed '/^name:/d; s/published: "\([0-9]*\)"/published: \1/g; s/mode: "\([0-9]*\)"/mode: \1/g'
 
 .PHONY: deploy
 deploy:
 	docker compose pull || true
-	$(discord_secret); export DISCORD_WEBHOOK_SECRET_NAME; \
+	$(discord_secret) && export DISCORD_WEBHOOK_SECRET_NAME && \
 	  docker compose config | $(stack_sed) | docker stack deploy -c - $(stack_name)
 
 .PHONY: undeploy
@@ -39,7 +38,7 @@ export CONFIG_VERSION
 .PHONY: deploy.prod
 deploy.prod:
 	docker compose -f docker-compose-prod.yml pull
-	$(discord_secret); export DISCORD_WEBHOOK_SECRET_NAME; \
+	$(discord_secret) && export DISCORD_WEBHOOK_SECRET_NAME && \
 	  docker compose -f docker-compose-prod.yml config | $(stack_sed) | docker stack deploy --detach=false -c - $(stack_name)
 
 .PHONY: restart.prod
@@ -75,8 +74,7 @@ smoke:
 	$(compose_smoke) --profile test down --volumes 2>&1 | grep -v 'level=warning'; \
 	exit $$rc
 
-# Promtool unit tests of the rule expressions (extracted from the Grafana rules), then an
-# isolated Grafana + Prometheus pair that loads the real provisioning files.
+# promtool tests of the rule expressions, then throwaway Grafana + Prometheus loading the real provisioning files.
 .PHONY: alerts.test
 alerts.test:
 	@set -e; \

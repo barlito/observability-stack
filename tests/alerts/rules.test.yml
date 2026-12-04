@@ -14,11 +14,16 @@ tests:
         values: '0+150x400'
       - series: 'traefik_service_requests_total{server="s",service="api@swarm",code="502"}'
         values: '0+15x400'
-      # 50% of failures but only 0.07 req/s: below the floor
+      # low traffic, 67% of failures (0.07 req/s of 5xx): fires through the second branch
       - series: 'traefik_service_requests_total{server="s",service="rare@swarm",code="200"}'
-        values: '0+1x400'
+        values: '0+0.5x400'
       - series: 'traefik_service_requests_total{server="s",service="rare@swarm",code="500"}'
         values: '0+1x400'
+      # one burst of 3 errors and nothing else: neither branch
+      - series: 'traefik_service_requests_total{server="s",service="tiny@swarm",code="200"}'
+        values: '0+0x400'
+      - series: 'traefik_service_requests_total{server="s",service="tiny@swarm",code="500"}'
+        values: '0+0x20 3+0x400'
       # 4 req/s of 5xx out of 104 req/s = 3.8%: below the ratio
       - series: 'traefik_service_requests_total{server="s",service="big@swarm",code="200"}'
         values: '0+1500x400'
@@ -40,15 +45,31 @@ tests:
       - series: 'container_last_seen{server="s",host_name="h",service_name="app_roll",name="app_roll.1.old",job="cadvisor"}'
         values: '1+0x239'
       - series: 'container_last_seen{server="s",host_name="h",service_name="app_roll",name="app_roll.1.new",job="cadvisor"}'
-        values: '_x236 1+0x400'
+        values: '_x236 1+0x2000'
+      # long-lived service: server s keeps reporting containers
+      - series: 'container_last_seen{server="s",host_name="h",service_name="app_keep",name="app_keep.1.a",job="cadvisor"}'
+        values: '1+0x2000'
+      - series: 'up{server="s",host_name="h",job="cadvisor",instance="cadvisor:8080"}'
+        values: '1+0x2000'
       # one-shot task: ran 5 minutes
       - series: 'container_last_seen{server="s",host_name="h",service_name="job_once",name="job_once.1.a",job="cadvisor"}'
         values: '_x40 1+0x19'
-      # cAdvisor itself is down: every container vanished, only one alert (target down) is wanted
+      # cAdvisor is down: no container of the server is reported, only the target alert is wanted
       - series: 'container_last_seen{server="s2",host_name="h2",service_name="app_other",name="app_other.1.a",job="cadvisor"}'
         values: '1+0x239'
-      - series: 'up{server="s2",host_name="h2",job="cadvisor"}'
+      - series: 'up{server="s2",host_name="h2",job="cadvisor",instance="cadvisor:8080"}'
         values: '1+0x239 0+0x400'
+
+      # cAdvisor answers but exports no container from 60m: only ContainerMetricsBlind
+      - series: 'container_last_seen{server="blind",host_name="hb",service_name="app_b",name="app_b.1.a",job="cadvisor"}'
+        values: '1+0x239'
+      - series: 'up{server="blind",host_name="hb",job="cadvisor",instance="cadvisor:8080"}'
+        values: '1+0x2000'
+      # the edge Alloy of the server dies at 60m: only EdgeAgentAbsent
+      - series: 'container_last_seen{server="dead",host_name="hd",service_name="app_d",name="app_d.1.a",job="cadvisor"}'
+        values: '1+0x239'
+      - series: 'up{server="dead",host_name="hd",job="cadvisor",instance="cadvisor:8080"}'
+        values: '1+0x239'
 
       # restart loop on Swarm: a new container per attempt, short lived
       - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_crash",name="app_crash.1.a"}'
@@ -59,18 +80,21 @@ tests:
         values: '_x214 3200+0x5'
       - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_crash",name="app_crash.4.d"}'
         values: '_x220 3300+0x5'
-      # restart loop under Compose: same container, start time moves
-      - series: 'container_start_time_seconds{server="s",host_name="h",service_name="proj_web",name="proj-web-1"}'
-        values: '1000+0x206 3100+0x7 3200+0x7 3300+0x7 3400+0x40'
-      # normal redeploy of a service with 3 replicas: old containers stay up, 3 new ones start
+      - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_crash",name="app_crash.5.e"}'
+        values: '_x225 3375+0x5'
+      - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_crash",name="app_crash.6.f"}'
+        values: '_x228 3420+0x5'
+      # normal redeploy of a 2-replica service: old containers stay up, 2 new ones start, then a rollback starts 2 more
       - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_ok",name="app_ok.1.old"}'
         values: '100+0x300'
       - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_ok",name="app_ok.1.new"}'
         values: '_x220 3300+0x80'
       - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_ok",name="app_ok.2.new"}'
         values: '_x221 3310+0x80'
-      - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_ok",name="app_ok.3.new"}'
-        values: '_x222 3320+0x80'
+      - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_ok",name="app_ok.1.back"}'
+        values: '_x230 3400+0x70'
+      - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_ok",name="app_ok.2.back"}'
+        values: '_x231 3410+0x70'
       # cAdvisor restart: every container reappears with its old start time
       - series: 'container_start_time_seconds{server="s",host_name="h",service_name="app_old",name="app_old.1.a"}'
         values: '_x230 100+0x80'
@@ -80,6 +104,7 @@ tests:
         alertname: HttpServerErrors
         exp_alerts:
           - exp_labels: {server: s, service: api@swarm}
+          - exp_labels: {server: s, service: rare@swarm}
       - eval_time: 60m
         alertname: ContainerServiceMissing
         exp_alerts: []
@@ -90,14 +115,29 @@ tests:
         alertname: ContainerServiceMissing
         exp_alerts:
           - exp_labels: {server: s, host_name: h, service_name: app_gone}
-      - eval_time: 100m
+      - eval_time: 325m
+        alertname: ContainerServiceMissing
+        exp_alerts:
+          - exp_labels: {server: s, host_name: h, service_name: app_gone}
+      - eval_time: 400m
         alertname: ContainerServiceMissing
         exp_alerts: []
-      - eval_time: 60m
+      - eval_time: 80m
+        alertname: ContainerMetricsBlind
+        exp_alerts:
+          - exp_labels: {server: blind, host_name: hb, job: cadvisor, instance: "cadvisor:8080"}
+      - eval_time: 80m
+        alertname: EdgeAgentAbsent
+        exp_alerts:
+          - exp_labels: {server: dead}
+      - eval_time: 80m
+        alertname: ScrapeTargetDown
+        exp_alerts:
+          - exp_labels: {server: s2, host_name: h2, job: cadvisor, instance: "cadvisor:8080"}
+      - eval_time: 64m
         alertname: ContainerRestartLoop
         exp_alerts:
           - exp_labels: {server: s, host_name: h, service_name: app_crash}
-          - exp_labels: {server: s, host_name: h, service_name: proj_web}
       - eval_time: 85m
         alertname: ContainerRestartLoop
         exp_alerts: []
@@ -118,13 +158,13 @@ tests:
         values: '10+0x720'
       - series: 'node_filesystem_avail_bytes{server="s",host_name="h",device="tmpfs",fstype="tmpfs",mountpoint="/run"}'
         values: '10+0x720'
-      # healthy disk losing 5 GB per hour: full in a few days
+      # disk losing 5 GB per hour, 30% free at the start
       - series: 'node_filesystem_size_bytes{server="s",host_name="h",device="/dev/sdb1",fstype="xfs",mountpoint="/data"}'
         values: '200000000000+0x720'
       - series: 'node_filesystem_free_bytes{server="s",host_name="h",device="/dev/sdb1",fstype="xfs",mountpoint="/data"}'
-        values: '90000000000-83333333x720'
+        values: '60000000000-83333333x720'
       - series: 'node_filesystem_avail_bytes{server="s",host_name="h",device="/dev/sdb1",fstype="xfs",mountpoint="/data"}'
-        values: '90000000000-83333333x720'
+        values: '60000000000-83333333x720'
       # stable disk
       - series: 'node_filesystem_size_bytes{server="s",host_name="h",device="/dev/sdc1",fstype="xfs",mountpoint="/stable"}'
         values: '200000000000+0x720'
@@ -132,6 +172,20 @@ tests:
         values: '90000000000+0x720'
       - series: 'node_filesystem_avail_bytes{server="s",host_name="h",device="/dev/sdc1",fstype="xfs",mountpoint="/stable"}'
         values: '90000000000+0x720'
+      # one-off drop at 60m (a big pull), flat afterwards
+      - series: 'node_filesystem_size_bytes{server="s",host_name="h",device="/dev/sdd1",fstype="xfs",mountpoint="/step"}'
+        values: '200000000000+0x720'
+      - series: 'node_filesystem_free_bytes{server="s",host_name="h",device="/dev/sdd1",fstype="xfs",mountpoint="/step"}'
+        values: '150000000000+0x59 40000000000+0x660'
+      - series: 'node_filesystem_avail_bytes{server="s",host_name="h",device="/dev/sdd1",fstype="xfs",mountpoint="/step"}'
+        values: '150000000000+0x59 40000000000+0x660'
+      # one-off prune at 60m: space comes back
+      - series: 'node_filesystem_size_bytes{server="s",host_name="h",device="/dev/sde1",fstype="xfs",mountpoint="/prune"}'
+        values: '200000000000+0x720'
+      - series: 'node_filesystem_free_bytes{server="s",host_name="h",device="/dev/sde1",fstype="xfs",mountpoint="/prune"}'
+        values: '40000000000+0x59 150000000000+0x660'
+      - series: 'node_filesystem_avail_bytes{server="s",host_name="h",device="/dev/sde1",fstype="xfs",mountpoint="/prune"}'
+        values: '40000000000+0x59 150000000000+0x660'
       - series: 'node_memory_MemTotal_bytes{server="s",host_name="h"}'
         values: '1000+0x720'
       - series: 'node_memory_MemAvailable_bytes{server="s",host_name="h"}'

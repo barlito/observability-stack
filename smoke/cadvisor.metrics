@@ -1,3 +1,7 @@
 # TYPE container_memory_working_set_bytes gauge
 container_memory_working_set_bytes{container_label_com_docker_stack_namespace="carapp",container_label_com_docker_swarm_service_name="carapp_php",id="/docker/a",image="carapp:1",name="carapp_php.1.abc"} 1.048576e+06
 container_memory_working_set_bytes{container_label_com_docker_compose_project="proj",container_label_com_docker_compose_service="web",id="/docker/b",image="web:1",name="proj-web-1"} 2.097152e+06
+# TYPE container_last_seen gauge
+container_last_seen{container_label_com_docker_stack_namespace="carapp",container_label_com_docker_swarm_service_name="carapp_php",id="/docker/a",image="carapp:1",name="carapp_php.1.abc"} 1.7e+09
+# TYPE container_start_time_seconds gauge
+container_start_time_seconds{container_label_com_docker_stack_namespace="carapp",container_label_com_docker_swarm_service_name="carapp_php",id="/docker/a",image="carapp:1",name="carapp_php.1.abc"} 1.7e+09

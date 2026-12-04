@@ -230,23 +230,27 @@ Grafana alerting is provisioned from files (`grafana/provisioning/alerting/`), n
 
 ### Rules
 
-All rules are in one group (`obs`, folder `Alerts`, evaluated every minute). Series without the `server` label (legacy, kept 30 days) are ignored with `server!=""`. `noDataState` is `OK` everywhere: the expressions return nothing when healthy, so no data means no problem; a broken query or an unreachable Prometheus is reported through `execErrState: Error` (a `DatasourceError` alert, one message for all rules).
+All rules are in one group (`obs`, folder `Alerts`, evaluated every minute). Series without the `server` label (legacy, kept 30 days) are ignored with `server!=""`. `noDataState` is `OK` everywhere: the expressions return nothing when healthy, so no data means no problem. A broken query or an unreachable Prometheus is reported through `execErrState: Error` (a `DatasourceError` alert, one message for all rules).
 
 | Rule | Fires when | For | Severity |
 |------|-----------|-----|----------|
-| `ContainerServiceMissing` | a `service_name` had cAdvisor containers for at least ~30 min of the last hour and has none now | 10m | critical |
-| `ContainerRestartLoop` | more than 3 container starts of one `service_name` in 15 min | 2m | critical |
+| `ContainerServiceMissing` | a `service_name` had containers for at least ~30 min of the last 6 hours and has none now, while the server still reports other containers | 10m | critical |
+| `ContainerMetricsBlind` | cAdvisor is up but the server reports no container with a `service_name` at all | 10m | critical |
+| `ContainerRestartLoop` | more than 5 new containers of one `service_name` in 15 min | 5m | critical |
 | `DiskUsageHigh` | a real mountpoint (ext2/3/4, xfs, btrfs, zfs) is above 85% used (like `df`, reserved blocks excluded) | 15m | warning |
-| `DiskFillingUp` | the same mountpoints are predicted full within 4 days (`predict_linear` over 6h) while under 50% free | 1h | warning |
-| `HttpServerErrors` | a Traefik service returns more than 5% of 5xx and at least 0.1 req/s of 5xx over 5 min | 5m | critical |
+| `DiskFillingUp` | the same mountpoints are predicted full within 4 days on both the last 6h and the last day, with less than 25% free | 1h | warning |
+| `HttpServerErrors` | a Traefik service returns more than 5% of 5xx with at least 0.1 req/s of them, or more than 50% with more than 10 of them in 15 min | 5m | critical |
 | `HostMemoryHigh` | more than 90% of the host memory used (`MemAvailable`) | 10m | warning |
 | `ScrapeTargetDown` | `up == 0` for a target scraped by Alloy | 5m | warning |
 | `EdgeAgentAbsent` | a `server` that reported during the last day sends no `up` at all (edge Alloy dead) | 5m | critical |
 
+Which rule speaks for which failure: edge Alloy dead gives only `EdgeAgentAbsent`; cAdvisor down gives only `ScrapeTargetDown`; cAdvisor up but exporting no container gives only `ContainerMetricsBlind`. `ContainerServiceMissing` stays quiet in all three, since it needs the server to still report other containers.
+
 Limits to know:
 
-- There is no desired-replica metric, so a service scaled down to fewer replicas, or with one replica of three dead, is not detected: only "no container at all". A removed stack fires after 10 min and resolves by itself about 30 min after the removal. A one-shot task that ran less than ~30 min never fires. The rule is muted while cAdvisor itself is down (`ScrapeTargetDown` covers it).
-- `ContainerRestartLoop` counts new containers (Swarm) and start time changes (Compose restart policy). A normal deploy counts one start per replica, so a deploy of a service with 4 or more replicas fires it.
+- There is no desired-replica metric, so a service scaled down to fewer replicas, or with one replica of three dead, is not detected: only "no container at all". A removed stack fires after 10 min and resolves by itself about 6 hours after the removal (the rule looks 6 hours back so a real outage is not resolved while it lasts); after a planned `docker stack rm`, silence its `service_name`. A one-shot task that ran less than ~30 min never fires.
+- `ContainerRestartLoop` counts containers created in the last 15 min (cAdvisor takes `container_start_time_seconds` from the container creation time). Swarm creates a new container per restart, so a crash loop is seen; a container restarted in place (Compose `restart: always`) keeps its creation time and is not detected. A deploy counts one container per replica, and a deploy followed by a rollback twice that: it stays under the threshold up to 2 replicas.
+- `HttpServerErrors` low-traffic branch needs more than 10 errors in 15 min, so a single failed request never fires.
 - `EdgeAgentAbsent` stays firing for a day after a server is decommissioned for good, then resolves.
 - Disk rules look at the host filesystems seen by node-exporter, not at Docker volumes individually.
 
@@ -268,9 +272,9 @@ Do not remove the secret from the Grafana service: with the file missing Grafana
 make alerts.test
 ```
 
-Runs the promtool unit tests of the expressions (5xx ratio and floor, missing service, rolling update, one-shot task, restart loop, normal redeploy, disk, memory, targets, absent agent), then starts Grafana and Prometheus in the throwaway `obs-alerts` project, twice (with a webhook URL, with the placeholder), and checks that every rule loads and evaluates without error, that the URL is not readable through the API, and that a test notification reaches the URL read from the secret.
+Runs the promtool unit tests of the expressions (5xx branches, missing service and its mutes, rolling update, one-shot task, restart loop, deploy and rollback, disk and one-off steps, memory, targets, absent agent), then starts Grafana and Prometheus in the throwaway `obs-alerts` project, twice (with a webhook URL, with the placeholder), and checks that every rule loads and evaluates without error, that the URL is not readable through the API, and that a test notification reaches the URL read from the secret.
 
-On a running stack, send a real notification from Grafana: Alerting, Contact points, `discord`, Test. To fire a rule, lower a threshold temporarily in the UI (provisioned rules are read-only: duplicate one instead).
+On a running stack, send a real notification from Grafana: Alerting, Contact points, `discord`, Test.
 
 ### Silence
 

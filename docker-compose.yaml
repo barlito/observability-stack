@@ -215,9 +215,7 @@ services:
         networks:
             - obs_internal
 
-# Docker secret file (not env: the service environment is readable through the
-# Docker API). Immutable, so the Makefile creates it under a name carrying a
-# hash of the value; it holds a placeholder when DISCORD_WEBHOOK_URL is unset.
+# Webhook URL as a secret file (env is readable through the Docker API); the Makefile names it after a hash of the value.
 secrets:
     discord_webhook_url:
         external: true

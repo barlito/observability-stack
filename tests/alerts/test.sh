@@ -5,7 +5,7 @@ apk add --no-cache -q curl jq busybox-extras
 fail() { echo "FAIL: $1"; exit 1; }
 pass() { echo "PASS: $1"; }
 
-rules=8
+rules=9
 
 # Mock Discord endpoint: a CGI that keeps the method, path and body of every request.
 mkdir -p /hook /www/cgi-bin
@@ -17,7 +17,7 @@ CGI
 chmod +x /www/cgi-bin/hook
 httpd -p 8080 -h /www
 
-api() { curl -sf -u admin:adminpw "http://$1:3000$2"; }
+api() { curl -sf "http://$1:3000$2"; }
 
 retry() {
 	desc=$1; shift
@@ -30,7 +30,7 @@ retry() {
 
 for g in grafana-hook grafana-placeholder; do
 	retry "$g is healthy" api $g /api/health
-	retry "$g provisioned the contact point" sh -c "curl -sf -u admin:adminpw http://$g:3000/api/v1/provisioning/contact-points | jq -e 'length == 1 and .[0].name == \"discord\"'"
+	retry "$g provisioned the contact point" sh -c "curl -sf http://$g:3000/api/v1/provisioning/contact-points | jq -e 'length == 1 and .[0].name == \"discord\"'"
 
 	n=$(api $g /api/v1/provisioning/alert-rules | jq length)
 	[ "$n" = "$rules" ] || fail "$g loaded $n rules, expected $rules"
@@ -62,14 +62,14 @@ pass "webhook URL is not readable in clear through the API"
 rec=$(api grafana-hook /apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers | jq -c '.items[0]')
 name=$(echo "$rec" | jq -r .metadata.name)
 body=$(echo "$rec" | jq -c '{integration: .spec.integrations[0]}')
-curl -s -u admin:adminpw -X POST -H 'Content-Type: application/json' \
+curl -s -X POST -H 'Content-Type: application/json' \
 	"http://grafana-hook:3000/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers/$name/test" -d "$body" >/dev/null || true
 retry "test notification reaches the URL read from the secret" sh -c 'grep -qs "^POST /cgi-bin/hook" /hook/req.*'
 
 # With the placeholder the same test fails cleanly, Grafana stays up.
 rec=$(api grafana-placeholder /apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers | jq -c '.items[0]')
 name=$(echo "$rec" | jq -r .metadata.name)
-res=$(curl -s -u admin:adminpw -X POST -H 'Content-Type: application/json' \
+res=$(curl -s -X POST -H 'Content-Type: application/json' \
 	"http://grafana-placeholder:3000/apis/notifications.alerting.grafana.app/v1beta1/namespaces/default/receivers/$name/test" -d "$(echo "$rec" | jq -c '{integration: .spec.integrations[0]}')")
 echo "$res" | jq -e '.status == "failure"' >/dev/null || fail "placeholder notification should fail: $res"
 api grafana-placeholder /api/health >/dev/null || fail "grafana-placeholder died"

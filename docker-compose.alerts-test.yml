@@ -1,12 +1,11 @@
-# Isolated alerting check, run with `docker compose -p obs-alerts` (see `make alerts.test`).
-# Two Grafana instances provision the real alerting files: one with a webhook URL
-# secret, one with the placeholder the deploy uses when DISCORD_WEBHOOK_URL is unset.
+# Isolated alerting check (`make alerts.test`): Grafana with a webhook URL secret and with the unset placeholder.
 x-grafana: &grafana
     extends:
         file: docker-compose.yaml
         service: grafana
     environment: !override
-        GF_SECURITY_ADMIN_PASSWORD: adminpw
+        GF_AUTH_ANONYMOUS_ENABLED: "true"
+        GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
     volumes: !override
         - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
         - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting
