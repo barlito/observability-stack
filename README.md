@@ -104,8 +104,9 @@ Any change to a config file produces new config objects (`obs_prometheus_cfg_<ha
 |---------|-------|---------|
 | `obs_internal` | **Private** to the stack | Prometheus, Grafana, Loki, Tempo, Alloy, exporters. Not reachable from app stacks. |
 | `obs_ingest` | **Shared** with app stacks | **Alloy only**, aliased `otlp`. Apps join it to push traces; Alloy also exposes its debug UI (`:12345`) there. Real name in prod: `observability-stack_obs_ingest` (prefixed with the compose project, i.e. the checkout directory). |
-| `obs_query` | **Shared** with ops-mcp | **Loki, Prometheus, Tempo only.** Fixed name `obs_query`; ops-mcp joins it as an external network to query them. |
-| `traefik_traefik_proxy` | External (traefik-base) | Services exposed through Traefik. |
+| `obs_query` | **Shared** with ops-mcp | **Loki, Prometheus, Tempo and Grafana.** Fixed name `obs_query`; ops-mcp joins it as an external network to query them. Must stay limited to ops-mcp (see Security notes). |
+| `traefik_traefik_proxy` | External (traefik-base) | Services exposed through Traefik. Grafana and Dozzle are NOT on it. |
+| `traefik_admin_edge` | External (traefik-base), `10.254.250.0/24` | **Traefik, Grafana, Dozzle only.** Header-trusting UIs; never attach anything else. Needs the label `traefik.swarm.network=traefik_admin_edge` on its services. |
 
 An application stack that joins `obs_ingest` reaches Alloy only (OTLP `4317`/`4318` and the debug UI `12345`). Tempo is no longer on `obs_ingest`: Alloy is the only entry point.
 
@@ -284,6 +285,8 @@ Alerting, Silences, New silence, with matchers such as `alertname=ContainerServi
 
 - Alloy and Dozzle reach the Docker API through the read-only `docker-socket-proxy` (containers, networks, events, info; no writes). cAdvisor keeps direct mounts of the Docker and containerd (prod) sockets, the one documented exception. Both are root-equivalent: `:ro` does not restrict API calls.
 - Loki, Prometheus and Tempo are reachable from `obs_internal` and `obs_query`. Residual risk: `obs_query` is attachable, so any stack declaring it can reach Loki push, Prometheus remote write and Tempo. Prometheus is not on `traefik_traefik_proxy`: its remote-write receiver has no authentication.
+- Grafana (`GF_AUTH_PROXY_ENABLED`) and Dozzle (`forward-proxy`) trust a `Remote-User` header, so they sit on `traefik_admin_edge` (Traefik, Grafana, Dozzle only), not on the shared `traefik_traefik_proxy` that every app stack joins. Grafana also sets `GF_AUTH_PROXY_WHITELIST=10.254.250.0/24`: the header is ignored from any other source. Dozzle has no equivalent setting (no trusted-source option in v11), so network isolation is its only protection: never add another service to `traefik_admin_edge`.
+- Grafana is on `obs_query` so ops-mcp can call `http://grafana:3000` with its Viewer service-account Bearer token. That subnet is deliberately NOT in the Grafana whitelist, so a forged `Remote-User` from `obs_query` is ignored and only a valid token authenticates. `obs_query` must stay limited to ops-mcp: any attachable consumer could still try tokens or reach Loki/Prometheus/Tempo.
 - Alloy's debug UI (`:12345`) is reachable from `obs_ingest`.
 - Secrets in logs are masked at ingestion (see Redaction).
 - The Discord webhook is a Docker secret file, not an environment variable (see Alerting).
@@ -315,3 +318,5 @@ Image tags are pinned on the minor and patches float, except where upstream publ
 Revert on `master` and run the deploy workflow (the `production` environment only accepts `master` and `v*` tags), or run `make deploy.prod` from the previous sha with `DOCKER_HOST` set. Volumes are untouched. After a rollback Prometheus scrapes again and series lose the remote-write labels (`server`, `service_name`, ...); the legacy `stack`/`service` log labels are kept in both directions. Detect a failure fast with `up` in Grafana, the provisioned dashboards, and Loki ingestion (`sum(rate({server="ovh-prod-1"}[1m]))`).
 
 `obs_query` stays after a rollback (`docker stack deploy` does not prune networks; harmless). During a deploy Alloy may get 404s from Prometheus until the receiver flag is live, so a few samples can be lost. The Loki `service_name` of the Traefik access log changes from `traefik` to `traefik_traefik`, which matters for the Loki dashboard variable.
+
+Deploy order for the admin edge change: traefik-base first (it creates `traefik_admin_edge`), then this stack. Rolling back this stack puts Grafana and Dozzle back on `traefik_traefik_proxy` (and re-exposes the header-forgery issue); rolling back traefik-base afterwards is only possible once nothing uses `traefik_admin_edge` (`docker stack deploy` never prunes it, so leaving it is harmless).
