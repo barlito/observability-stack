@@ -20,6 +20,11 @@ services:
             # proxy login (Remote-User: barlito) lands on the server admin account
             GF_SECURITY_ADMIN_USER: barlito
             GF_AUTH_PROXY_ENABLED: "true"
+            # Trust Remote-User only from the traefik_admin_edge subnet (Traefik,
+            # Grafana, Dozzle only). Requests from other networks, notably
+            # obs_query (ops-mcp), have the header ignored: Bearer token only.
+            # NEVER add the obs_query / traefik_traefik_proxy subnets here.
+            GF_AUTH_PROXY_WHITELIST: 10.254.250.0/24
             GF_AUTH_PROXY_HEADER_NAME: Remote-User
             GF_AUTH_PROXY_HEADER_PROPERTY: username
             GF_AUTH_PROXY_AUTO_SIGN_UP: "true"
@@ -41,6 +46,8 @@ services:
         deploy:
             labels:
                 - traefik.enable=true
+                # The service is only on traefik_admin_edge, tell Traefik to use it
+                - traefik.swarm.network=traefik_admin_edge
 
                 - traefik.http.services.obs_grafana.loadbalancer.server.port=3000
 
@@ -53,7 +60,9 @@ services:
                 - traefik.http.routers.obs_grafana-secure.middlewares=authelia-auth@file,security-headers@file
         networks:
             - obs_internal
-            - traefik_traefik_proxy
+            - traefik_admin_edge
+            # ops-mcp reaches Grafana here with a Bearer token (Viewer service account)
+            - obs_query
 
     loki:
         image: grafana/loki:3.7
@@ -108,6 +117,8 @@ services:
                 - traefik.http.routers.obs_alloy-secure.middlewares=authelia-auth@file,security-headers@file
         networks:
             obs_internal:
+            # reaches the docker-socket-proxy
+            obs_docker:
             traefik_traefik_proxy:
             # The only obs network application stacks join: apps reach Alloy as
             # `otlp` (4317/4318) and nothing else.
@@ -126,6 +137,8 @@ services:
         deploy:
             labels:
                 - traefik.enable=true
+                # The service is only on traefik_admin_edge, tell Traefik to use it
+                - traefik.swarm.network=traefik_admin_edge
 
                 - traefik.http.services.obs_dozzle.loadbalancer.server.port=8080
 
@@ -137,9 +150,10 @@ services:
                 - traefik.http.routers.obs_dozzle-secure.tls=true
                 - traefik.http.routers.obs_dozzle-secure.middlewares=authelia-auth@file,security-headers@file
         networks:
-            # obs_internal added so Dozzle can reach the docker-socket-proxy
-            - obs_internal
-            - traefik_traefik_proxy
+            # obs_docker only: Dozzle reaches the docker-socket-proxy and nothing
+            # else of the stack (it trusts a Remote-User header)
+            - obs_docker
+            - traefik_admin_edge
 
     node-exporter:
         image: prom/node-exporter:v1.13.1
@@ -202,7 +216,7 @@ services:
                 constraints:
                     - node.role == manager
         networks:
-            - obs_internal
+            - obs_docker
 
     log-generator:
         image: alpine:3.24
@@ -231,6 +245,15 @@ volumes:
 networks:
     traefik_traefik_proxy:
         external: true
+    # Created by traefik-base (fixed name + subnet 10.254.250.0/24). Traefik,
+    # Grafana and Dozzle only: those UIs trust a Remote-User header, so no
+    # application or other service may join it.
+    traefik_admin_edge:
+        external: true
+    # Docker API access: docker-socket-proxy, Alloy and Dozzle only. Keeps Dozzle
+    # (header-trusting) off obs_internal. Nothing else may join.
+    obs_docker:
+        driver: overlay
     # Private stack network: Prometheus, Grafana, Loki, Tempo, exporters. Not
     # reachable from application stacks.
     obs_internal:
