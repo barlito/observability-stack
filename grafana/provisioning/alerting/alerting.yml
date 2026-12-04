@@ -1,0 +1,22 @@
+apiVersion: 1
+
+# The Discord webhook URL is a Docker secret file, expanded by Grafana at
+# provisioning time and stored encrypted: it never appears in the service env.
+contactPoints:
+  - orgId: 1
+    name: discord
+    receivers:
+      - uid: discord
+        type: discord
+        disableResolveMessage: false
+        settings:
+          url: $__file{/run/secrets/discord_webhook_url}
+          use_discord_username: false
+
+policies:
+  - orgId: 1
+    receiver: discord
+    group_by: [alertname, service_name]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

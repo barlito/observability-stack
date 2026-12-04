@@ -3,6 +3,7 @@ auth_enabled: false
 target: all
 
 server:
+  log_level: warn
   http_listen_port: 3100
   grpc_listen_port: 9096
 

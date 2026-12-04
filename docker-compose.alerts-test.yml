@@ -1,0 +1,57 @@
+# Isolated alerting check, run with `docker compose -p obs-alerts` (see `make alerts.test`).
+# Two Grafana instances provision the real alerting files: one with a webhook URL
+# secret, one with the placeholder the deploy uses when DISCORD_WEBHOOK_URL is unset.
+x-grafana: &grafana
+    extends:
+        file: docker-compose.yaml
+        service: grafana
+    environment: !override
+        GF_SECURITY_ADMIN_PASSWORD: adminpw
+    volumes: !override
+        - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
+        - ./grafana/provisioning/alerting:/etc/grafana/provisioning/alerting
+    deploy: !reset null
+    networks: !override [default]
+    depends_on:
+        - prometheus
+
+services:
+    prometheus:
+        extends:
+            file: docker-compose.yaml
+            service: prometheus
+        volumes: !override
+            - ./prometheus:/etc/prometheus
+        networks: !override [default]
+
+    grafana-hook:
+        <<: *grafana
+        secrets: !override
+            - source: webhook_url
+              target: discord_webhook_url
+
+    grafana-placeholder:
+        <<: *grafana
+        secrets: !override
+            - source: placeholder_url
+              target: discord_webhook_url
+
+    tester:
+        image: alpine:3.24
+        profiles: [test]
+        volumes:
+            - ./tests/alerts/test.sh:/test.sh:ro
+        entrypoint: ["sh", "/test.sh"]
+        networks:
+            default:
+                aliases:
+                    - tester
+        depends_on:
+            - grafana-hook
+            - grafana-placeholder
+
+secrets: !override
+    webhook_url:
+        file: ./tests/alerts/webhook.url
+    placeholder_url:
+        file: ./tests/alerts/placeholder.url

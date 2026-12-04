@@ -47,6 +47,8 @@ Grafana loads these on startup (`grafana/dashboards/`, no manual import):
 | Loki Logs | Log explorer (filter by `service_name`) |
 | Traefik | Ingress traffic, latencies, status codes |
 
+Alert rules and the Discord contact point are provisioned too, see [Alerting](#alerting).
+
 > **WSL note:** the cAdvisor dashboard stays empty on WSL2 — its cgroup v1 layout doesn't expose per-container cgroups to cAdvisor. It works on a real Linux server (prod).
 
 ## Prerequisites
@@ -65,7 +67,7 @@ No `.env` file needed — authentication is handled by Authelia via Traefik forw
 
 ### CI deploy (production)
 
-The **deploy** workflow (manual `workflow_dispatch`) calls the reusable `swarm-deploy` workflow of [barlito/ci](https://github.com/barlito/ci), which runs `make deploy.prod` over SSH against the Swarm manager (`DOCKER_HOST=ssh://…`). The deploy is an idempotent `docker stack deploy` that waits for convergence; the stack is never removed. Pull requests run `docker-check` to validate the prod compose file. No app secrets are needed (auth is Authelia's job) — only the connection to the server, set on the `production` environment:
+The **deploy** workflow (manual `workflow_dispatch`) calls the reusable `swarm-deploy` workflow of [barlito/ci](https://github.com/barlito/ci), which runs `make deploy.prod` over SSH against the Swarm manager (`DOCKER_HOST=ssh://…`). The deploy is an idempotent `docker stack deploy` that waits for convergence; the stack is never removed. Pull requests run `docker-check` to validate the prod compose file. The only app secret is the optional Discord webhook (see [Alerting](#alerting)); auth is Authelia's job. The rest is the connection to the server, set on the `production` environment:
 
 | Kind | Name | Purpose |
 |------|------|---------|
@@ -74,6 +76,7 @@ The **deploy** workflow (manual `workflow_dispatch`) calls the reusable `swarm-d
 | Secret | `SERVER_HOST_KEY` | `known_hosts` line of the server ed25519 key |
 | Secret | `SSH_PRIVATE_KEY` | deploy key with access to the Swarm manager |
 | Secret | `DOCKER_HUB_USERNAME`, `DOCKER_HUB_READ_ONLY_ACCESS_TOKEN` | registry login of the deploy job |
+| Secret | `DISCORD_WEBHOOK_URL` | optional (`optional-env-secrets`): Discord webhook of the alert notifications |
 
 Deploy [traefik-base](https://github.com/barlito/traefik-base) **first** — this stack depends on its external `traefik_traefik_proxy` network and Authelia.
 
@@ -139,6 +142,8 @@ Every log line and metric series carries the same labels, set by Alloy (`alloy/e
 Local values are `local` / `development` (override through `.env`, see `.env.example`); prod values are set in `docker-compose-prod.yml`. Logs also keep the legacy `stack` and `service` labels (Swarm only) until nothing uses them anymore. Traefik services must be named after the Swarm service so HTTP metrics join with `service_name`.
 
 Caveat: Loki normalises OTLP attribute names, so `deployment.environment.name` becomes `deployment_environment_name` on logs sent over OTLP; Docker logs use `deployment_environment`.
+
+Loki itself logs at `warn` (`server.log_level` in `loki/loki.yml`): its per-query info lines would otherwise echo every ops-mcp query into the logs being searched.
 
 ### Redaction
 
@@ -219,12 +224,65 @@ docker run --rm --network observability-stack_obs_ingest \
 
 Then in Grafana → Explore → Tempo → Search, filter by service name `test-tempo`.
 
+## Alerting
+
+Grafana alerting is provisioned from files (`grafana/provisioning/alerting/`), nothing is created by hand. Rules query the `prometheus` datasource and notify one Discord contact point.
+
+### Rules
+
+All rules are in one group (`obs`, folder `Alerts`, evaluated every minute). Series without the `server` label (legacy, kept 30 days) are ignored with `server!=""`. `noDataState` is `OK` everywhere: the expressions return nothing when healthy, so no data means no problem; a broken query or an unreachable Prometheus is reported through `execErrState: Error` (a `DatasourceError` alert, one message for all rules).
+
+| Rule | Fires when | For | Severity |
+|------|-----------|-----|----------|
+| `ContainerServiceMissing` | a `service_name` had cAdvisor containers for at least ~30 min of the last hour and has none now | 10m | critical |
+| `ContainerRestartLoop` | more than 3 container starts of one `service_name` in 15 min | 2m | critical |
+| `DiskUsageHigh` | a real mountpoint (ext2/3/4, xfs, btrfs, zfs) is above 85% used (like `df`, reserved blocks excluded) | 15m | warning |
+| `DiskFillingUp` | the same mountpoints are predicted full within 4 days (`predict_linear` over 6h) while under 50% free | 1h | warning |
+| `HttpServerErrors` | a Traefik service returns more than 5% of 5xx and at least 0.1 req/s of 5xx over 5 min | 5m | critical |
+| `HostMemoryHigh` | more than 90% of the host memory used (`MemAvailable`) | 10m | warning |
+| `ScrapeTargetDown` | `up == 0` for a target scraped by Alloy | 5m | warning |
+| `EdgeAgentAbsent` | a `server` that reported during the last day sends no `up` at all (edge Alloy dead) | 5m | critical |
+
+Limits to know:
+
+- There is no desired-replica metric, so a service scaled down to fewer replicas, or with one replica of three dead, is not detected: only "no container at all". A removed stack fires after 10 min and resolves by itself about 30 min after the removal. A one-shot task that ran less than ~30 min never fires. The rule is muted while cAdvisor itself is down (`ScrapeTargetDown` covers it).
+- `ContainerRestartLoop` counts new containers (Swarm) and start time changes (Compose restart policy). A normal deploy counts one start per replica, so a deploy of a service with 4 or more replicas fires it.
+- `EdgeAgentAbsent` stays firing for a day after a server is decommissioned for good, then resolves.
+- Disk rules look at the host filesystems seen by node-exporter, not at Docker volumes individually.
+
+### Notifications
+
+Policy: group by `alertname` and `service_name`, `group_wait` 30s, `group_interval` 5m, `repeat_interval` 4h, resolved messages on. Every rule has a `severity` label and `summary` / `description` annotations naming the service or host and a first thing to check.
+
+### Discord webhook secret
+
+The URL is never in the repository nor in the service environment (readable through the Docker API). `make deploy*` stores it in a Swarm secret named `obs_discord_webhook_<sha1 of the value, 10 chars>` (`scripts/ensure-secret.sh`), mounted in Grafana as `/run/secrets/discord_webhook_url`, which the provisioning file reads with `$__file{...}`. Grafana then keeps it as an encrypted secure setting: the API answers `[REDACTED]`. Only a Grafana admin can still export it decrypted (`.../contact-points/export?decrypt=true`), which is the Authelia user.
+
+To enable notifications, create the secret `DISCORD_WEBHOOK_URL` on the GitHub `production` environment (Discord: channel settings, Integrations, Webhooks) and run the deploy workflow. Without it the deploy still works: Grafana gets the placeholder `unset`, the rules are evaluated and visible in Grafana, and sending fails (`Contact points` page shows the error). A changed value gives a new secret name, so Grafana rolls on its own; old `obs_discord_webhook_*` secrets can be pruned with `docker secret rm`.
+
+Do not remove the secret from the Grafana service: with the file missing Grafana starts but silently skips the whole alerting provisioning.
+
+### Test it
+
+```bash
+make alerts.test
+```
+
+Runs the promtool unit tests of the expressions (5xx ratio and floor, missing service, rolling update, one-shot task, restart loop, normal redeploy, disk, memory, targets, absent agent), then starts Grafana and Prometheus in the throwaway `obs-alerts` project, twice (with a webhook URL, with the placeholder), and checks that every rule loads and evaluates without error, that the URL is not readable through the API, and that a test notification reaches the URL read from the secret.
+
+On a running stack, send a real notification from Grafana: Alerting, Contact points, `discord`, Test. To fire a rule, lower a threshold temporarily in the UI (provisioned rules are read-only: duplicate one instead).
+
+### Silence
+
+Alerting, Silences, New silence, with matchers such as `alertname=ContainerServiceMissing` and `service_name=<stack>_<service>`, for the duration of the maintenance. A planned `docker stack rm` of a stack is the typical case: silence its `service_name` for an hour.
+
 ## Security notes
 
 - Alloy and Dozzle reach the Docker API through the read-only `docker-socket-proxy` (containers, networks, events, info; no writes). cAdvisor keeps direct mounts of the Docker and containerd (prod) sockets, the one documented exception. Both are root-equivalent: `:ro` does not restrict API calls.
 - Loki, Prometheus and Tempo are reachable from `obs_internal` and `obs_query`. Residual risk: `obs_query` is attachable, so any stack declaring it can reach Loki push, Prometheus remote write and Tempo. Prometheus is not on `traefik_traefik_proxy`: its remote-write receiver has no authentication.
 - Alloy's debug UI (`:12345`) is reachable from `obs_ingest`.
 - Secrets in logs are masked at ingestion (see Redaction).
+- The Discord webhook is a Docker secret file, not an environment variable (see Alerting).
 
 ## Commands
 
@@ -237,6 +295,7 @@ make restart.prod            # Redeploy (production)
 make logs service=grafana    # Follow logs for a service
 make validate                # Lint configs and compose files (Docker only)
 make smoke                   # End-to-end check in an isolated `obs-smoke` compose project
+make alerts.test             # Alert expressions (promtool) and Grafana provisioning in an isolated `obs-alerts` project
 ```
 
 ## Data retention
