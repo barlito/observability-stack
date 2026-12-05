@@ -52,6 +52,43 @@ echo "$lines" | grep -q 'postgres://app:\*\*\*@db' || fail "DSN redaction keeps 
 echo "$lines" | grep -q 'plain line without secrets' || fail "plain line untouched"
 echo "PASS: secrets redacted (DSN with and without user, bearer, basic, password variants, JWT)"
 
+# ---- Level detection (loki.process "levels") ----
+# level_is <service> <line fragment> <level>: a line holding the fragment is stored with that detected_level
+level_is() {
+	loki "{service_name=\"obs-smoke_$1\"} |= \"$2\" | detected_level=\"$3\"" | jq -e '.data.result | length > 0'
+}
+retry "level: Monolog JSON level_name ERROR -> error" level_is level-emitter 'boom' error
+retry "level: Caddy JSON level warn -> warn" level_is level-emitter 'slow upstream' warn
+retry "level: Monolog text CRITICAL -> critical" level_is level-emitter 'request.CRITICAL' critical
+retry "level: Monolog text INFO -> info" level_is level-emitter 'User Deprecated' info
+retry "level: Caddy console INFO (ANSI) -> info" level_is level-emitter 'http.handlers' info
+retry "level: Caddy console ERROR (ANSI) -> error" level_is level-emitter 'dial tcp' error
+retry "level: Postgres LOG -> info" level_is level-emitter 'ready to accept' info
+retry "level: Postgres FATAL -> fatal" level_is level-emitter 'does not exist' fatal
+retry "level: Postgres PANIC -> fatal" level_is level-emitter 'could not write' fatal
+retry "level: logfmt level=warn -> warn" level_is level-emitter 'could not transfer' warn
+retry "level: RabbitMQ [info] -> info" level_is level-emitter 'accepting AMQP' info
+retry "level: .NET [INF] -> info" level_is jellyfin 'started' info
+retry "level: .NET [WRN] -> warn" level_is jellyfin 'slow login' warn
+
+ansi=$(loki '{service_name=~"obs-smoke_(level-emitter|jellyfin)"}' | jq -r '.data.result[].values[][1]')
+echo "$ansi" | grep -q 'http.handlers' || fail "Caddy line stored"
+echo "$ansi" | grep -qE '\\u001b|\x1b' && fail "ANSI sequences left in stored lines"
+echo "PASS: no ANSI sequences in stored lines"
+
+# the stack trace stays in the [ERR] entry: one error entry, no trace/unknown entry for its stack lines
+stack_joined() {
+	loki '{service_name="obs-smoke_jellyfin"} |= "ExceptionMiddleware" | detected_level="error"' \
+		| jq -e '[.data.result[].values[][1]] | map(select(contains("ThrowNoElementsException") and contains("ItemsController"))) | length > 0'
+}
+retry "level: .NET stack trace joined into a single error entry" stack_joined
+stray=$(loki '{service_name="obs-smoke_jellyfin"} |= "   at "' | jq -r '[.data.result[].values[][1] | select(startswith("   at "))] | length')
+[ "$stray" = 0 ] || fail "stack lines left as separate entries ($stray)"
+echo "PASS: no orphan stack lines"
+
+echo "$(loki '{service_name="obs-smoke_level-emitter"} |= "plain line without any level"' | jq -r '.data.result[0].stream.detected_level // "none"')" | grep -qE '^(unknown|none)$' || fail "line without level must stay unknown"
+echo "PASS: line without level stays unknown"
+
 # prom_has <query>: the instant query returns at least one series
 prom_has() { prom "$1" | jq -e '.data.result | length > 0'; }
 

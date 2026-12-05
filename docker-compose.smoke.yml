@@ -90,6 +90,19 @@ services:
             echo "plain line without secrets";
             sleep 2; done'
 
+    level-emitter:
+        image: alpine:3.24
+        volumes:
+            - ./smoke/emit-levels.sh:/emit.sh:ro
+        command: ["sh", "/emit.sh"]
+
+    # Service name ends in `jellyfin`, which is what the multiline stage selects on.
+    jellyfin:
+        image: alpine:3.24
+        volumes:
+            - ./smoke/emit-dotnet.sh:/emit.sh:ro
+        command: ["sh", "/emit.sh"]
+
     tester:
         image: alpine:3.24
         profiles: [test]
