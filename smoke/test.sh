@@ -59,7 +59,7 @@ level_is() {
 }
 retry "level: Monolog JSON level_name ERROR -> error" level_is level-emitter 'boom' error
 retry "level: Caddy JSON level warn -> warn" level_is level-emitter 'slow upstream' warn
-retry "level: Monolog text CRITICAL -> fatal" level_is level-emitter 'request.CRITICAL' fatal
+retry "level: Monolog text CRITICAL -> critical" level_is level-emitter 'request.CRITICAL' critical
 retry "level: Monolog text INFO -> info" level_is level-emitter 'User Deprecated' info
 retry "level: Caddy console INFO (ANSI) -> info" level_is level-emitter 'http.handlers' info
 retry "level: Caddy console ERROR (ANSI) -> error" level_is level-emitter 'dial tcp' error
