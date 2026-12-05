@@ -73,7 +73,7 @@ discovery.relabel "logs_canonical" {
 loki.source.docker "containers" {
 	host       = "tcp://dockerproxy:2375"
 	targets    = discovery.relabel.logs_canonical.output
-	forward_to = [loki.process.redact.receiver]
+	forward_to = [loki.process.levels.receiver]
 }
 
 local.file_match "traefik_access" {
@@ -93,6 +93,102 @@ local.file_match "traefik_access" {
 loki.source.file "traefik_access" {
 	targets    = local.file_match.traefik_access.targets
 	forward_to = [loki.process.redact.receiver]
+}
+
+// Docker logs only: multiline, ANSI cleanup and level detection, before redaction.
+// The level is written as the `detected_level` structured metadata: Loki keeps it
+// as is instead of guessing, and it is not an indexed label (no cardinality cost).
+loki.process "levels" {
+	forward_to = [loki.process.redact.receiver]
+
+	// Tempo's idle backend worker polls an empty scheduler: warn (gRPC) and error (worker) every few
+	// seconds, and neither has a log-level switch that separates them from real errors.
+	stage.match {
+		selector = "{service_name=~\"(.*_)?tempo\"} |= \"no jobs found\""
+		action   = "drop"
+
+		drop_counter_reason = "tempo_no_jobs"
+	}
+
+	// docker-socket-proxy (HAProxy) closes a log stream idle for 10 minutes (`timeout server 10m`, not configurable).
+	// The tailer logs this warning and reconnects at once, with no line lost or duplicated: drop only that exact warning.
+	stage.match {
+		selector = "{service_name=~\"(.*_)?alloy\"} |= \"could not transfer logs\" |= \"unexpected EOF\""
+		action   = "drop"
+
+		drop_counter_reason = "idle_stream_eof"
+	}
+
+	// .NET (Jellyfin) logs: `[2026-12-05 10:00:00.123 +00:00] [ERR] ...` followed by stack lines.
+	// Scoped to Jellyfin so no other service is ever merged across lines.
+	stage.match {
+		selector = "{service_name=~\"(.*_)?jellyfin\"}"
+
+		stage.multiline {
+			firstline     = "^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"
+			max_wait_time = "3s"
+			max_lines     = 500
+		}
+	}
+
+	// ANSI colours, raw (ESC) or JSON-escaped (\u001b).
+	stage.replace {
+		expression = "((?:\\x1b|\\\\u001[bB])\\[[0-9;]*[A-Za-z])"
+		replace    = ""
+	}
+
+	// JSON logs: Monolog (level_name, numeric level), Caddy/zap/pino (level), others (severity, lvl).
+	stage.match {
+		selector = "{container=~\".+\"} |~ \"^\\\\s*\\\\{\""
+
+		stage.json {
+			expressions = {
+				lvl_json_name = "level_name",
+				lvl_json      = "level",
+				lvl_json_sev  = "severity",
+				lvl_json_lvl  = "lvl",
+			}
+		}
+	}
+
+	// Text formats, most specific first; each regex fills its own key and does nothing when it does not match.
+	// Monolog text: [2026-12-05T10:00:00.123456+00:00] request.ERROR: ...
+	stage.regex {
+		expression = "^\\[\\d{4}-\\d{2}-\\d{2}[T ][^\\]]*\\] [\\w.-]+\\.(?P<lvl_monolog>[A-Za-z]+):"
+	}
+
+	// Caddy / FrankenPHP console: 2026/12/05 10:00:00.123 INFO ... (ANSI already stripped)
+	stage.regex {
+		expression = "^\\d{4}[-/]\\d{2}[-/]\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:[.,]\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?\\s+(?P<lvl_caddy>DEBUG|INFO|WARN|ERROR|DPANIC|PANIC|FATAL)\\b"
+	}
+
+	// PostgreSQL: 2026-12-05 10:00:00.000 UTC [1] LOG:  ... (also without prefix)
+	stage.regex {
+		expression = "^(?:[^\\[\\]]{0,60}\\[\\d+\\] )?(?P<lvl_pg>LOG|NOTICE|INFO|WARNING|ERROR|FATAL|PANIC|DEBUG[1-5]|DETAIL|HINT|STATEMENT|CONTEXT|QUERY):\\s"
+	}
+
+	// Bracketed level near the start, after an optional bracketed timestamp: Serilog/.NET `[2026-12-05 10:00:00.123 +00:00] [INF]`, RabbitMQ `[info]`.
+	stage.regex {
+		expression = "^(?:\\[[^\\]]*\\] )?[^\\[\\]]{0,40}\\[(?P<lvl_bracket>(?i:trc|vrb|dbg|inf|wrn|err|ftl|trace|verbose|debug|info|notice|warning|warn|error|critical|fatal))\\]"
+	}
+
+	// logfmt: level=info, lvl="warn"
+	stage.regex {
+		expression = "(?:^|\\s)(?:level|lvl)=\"?(?P<lvl_logfmt>[A-Za-z]+)\"?(?:\\s|$)"
+	}
+
+	// First source that is set wins; numbers are Monolog (100-600) or pino (10-60).
+	stage.template {
+		source   = "level"
+		template = "{{ $r := or .lvl_json_name .lvl_json_sev .lvl_json_lvl .lvl_json .lvl_monolog .lvl_caddy .lvl_pg .lvl_bracket .lvl_logfmt }}{{ $l := lower (printf \"%v\" $r) }}{{ if or (eq $l \"trace\") (eq $l \"trc\") (eq $l \"vrb\") (eq $l \"verbose\") (eq $l \"10\") }}trace{{ else if or (eq $l \"debug\") (eq $l \"dbg\") (hasPrefix \"debug\" $l) (eq $l \"20\") (eq $l \"100\") }}debug{{ else if or (eq $l \"info\") (eq $l \"inf\") (eq $l \"information\") (eq $l \"log\") (eq $l \"notice\") (eq $l \"detail\") (eq $l \"hint\") (eq $l \"statement\") (eq $l \"context\") (eq $l \"query\") (eq $l \"30\") (eq $l \"200\") (eq $l \"250\") }}info{{ else if or (eq $l \"warn\") (eq $l \"warning\") (eq $l \"wrn\") (eq $l \"40\") (eq $l \"300\") }}warn{{ else if or (eq $l \"error\") (eq $l \"err\") (eq $l \"50\") (eq $l \"400\") }}error{{ else if or (eq $l \"fatal\") (eq $l \"ftl\") (eq $l \"critical\") (eq $l \"alert\") (eq $l \"emergency\") (eq $l \"panic\") (eq $l \"dpanic\") (eq $l \"60\") (eq $l \"500\") (eq $l \"550\") (eq $l \"600\") }}fatal{{ end }}"
+	}
+
+	// An empty level is not written, Loki then falls back to its own detection.
+	stage.structured_metadata {
+		values = {
+			detected_level = "level",
+		}
+	}
 }
 
 // RE2 has no lookaround: each expression captures only the secret, which is replaced.

@@ -32,6 +32,8 @@ services:
             GF_AUTH_BASIC_ENABLED: "false"
             GF_AUTH_DISABLE_LOGIN_FORM: "true"
             GF_USERS_ALLOW_SIGN_UP: "false"
+            # Grafana 13 warns every poll that the (unused) search manifest source is empty
+            GF_LOG_FILTERS: search-manifest-watcher:error
         volumes:
             - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources
             - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards

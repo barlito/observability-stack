@@ -147,6 +147,18 @@ Caveat: Loki normalises OTLP attribute names, so `deployment.environment.name` b
 
 Loki itself logs at `warn` (`server.log_level` in `loki/loki.yml`): its per-query info lines would otherwise echo every ops-mcp query into the logs being searched.
 
+### Levels, multiline and known noise
+
+Docker logs go through a `loki.process "levels"` stage before redaction (the Traefik access log file does not):
+
+- ANSI colour sequences (raw ESC or JSON-escaped `\u001b`) are stripped.
+- A level is detected per format and normalised to `trace|debug|info|warn|error|fatal`: JSON (`level_name`, `severity`, `lvl`, `level`, including numeric Monolog 100-600 / pino 10-60), Monolog text (`channel.LEVEL:`), Caddy/FrankenPHP console, PostgreSQL (`LOG`->info, `PANIC`->fatal), bracketed `[INF]`/`[info]` (Serilog, RabbitMQ) and logfmt (`level=`). `critical`, `alert`, `emergency` and `panic` map to `fatal`; `notice`, `log` and Postgres `DETAIL`/`HINT`/`STATEMENT` to `info`.
+- The result is written as the **`detected_level` structured metadata**. Loki (`discover_log_levels: true`) keeps a `detected_level` that is already present instead of guessing, and structured metadata is not indexed (an indexed `level` label would multiply streams). Lines with no recognised level carry none: Loki falls back to its own detection, then `unknown`.
+- Stack traces of `*jellyfin` services are merged into the entry of their `[date]` line (multiline, 3s / 500 lines max), so one error is one entry. Other services are untouched.
+- Dropped on purpose (counted in `loki_process_dropped_lines_total`): Tempo `no jobs found` (idle backend worker, warn and error every few seconds) and Alloy `could not transfer logs ... unexpected EOF`.
+
+**About the `unexpected EOF` warnings.** docker-socket-proxy is HAProxy with a hard-coded `timeout server 10m`: it closes any log stream that was idle for 10 minutes, and the tailer reconnects at once from its last timestamp. About 40 mostly quiet containers hit this every 10 minutes, roughly 5,000 warnings a day. Checked on prod: Loki and `docker logs` line counts match over an hour, apart from blank lines, which are never shipped, and there are no duplicates. Nothing to fix on the data path; only the warning is filtered. Grafana's `search-manifest-watcher` warnings are silenced with `GF_LOG_FILTERS`.
+
 ### Redaction
 
 `loki.process` masks secrets with `***` before anything is written to Loki: the password of `scheme://user:pass@host` DSNs, `Bearer <token>`, `password=` / `passwd=` / `pwd=` pairs (also `"password": "..."`) and JWTs (`eyJ...`). Redaction happens at ingestion: existing data is not rewritten, and Dozzle (live, no storage) shows raw lines.
