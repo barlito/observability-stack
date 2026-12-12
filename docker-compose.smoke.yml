@@ -68,14 +68,14 @@ services:
     # Serves a cAdvisor-style series so the container label mapping is checked
     # without a real cAdvisor (unusable on WSL).
     cadvisor:
-        image: alpine:3.24
+        image: alpine:3.25
         volumes:
             - ./smoke/cadvisor.metrics:/metrics:ro
         command: >
             sh -c 'while true; do { printf "HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\n\r\n"; cat /metrics; } | nc -l -p 8080 >/dev/null; done'
 
     log-emitter:
-        image: alpine:3.24
+        image: alpine:3.25
         command: >
             sh -c 'h=eyJhbGciOiJIUzI1NiJ9; p=eyJzdWIiOiIxMjM0NTYifQ; while true; do
             echo "connecting to postgres://app:S3cretPw@db:5432/app";
@@ -91,7 +91,7 @@ services:
             sleep 2; done'
 
     tester:
-        image: alpine:3.24
+        image: alpine:3.25
         profiles: [test]
         volumes:
             - ./smoke/test.sh:/test.sh:ro

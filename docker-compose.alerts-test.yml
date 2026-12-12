@@ -36,7 +36,7 @@ services:
               target: discord_webhook_url
 
     tester:
-        image: alpine:3.24
+        image: alpine:3.25
         profiles: [test]
         volumes:
             - ./tests/alerts/test.sh:/test.sh:ro

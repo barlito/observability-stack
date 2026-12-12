@@ -225,7 +225,7 @@ services:
             - obs_docker
 
     log-generator:
-        image: alpine:3.24
+        image: alpine:3.25
         command: >
             sh -c 'i=0; while true; do
             i=$$((i+1));
