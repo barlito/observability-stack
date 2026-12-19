@@ -85,7 +85,7 @@ services:
             - obs_query
 
     alloy:
-        image: grafana/alloy:v1.22.0
+        image: grafana/alloy:v1.23.0
         # 0.0.0.0 so Traefik can reach the debug UI; storage.path persists read
         # positions and the remote-write WAL across restarts
         command: run --server.http.listen-addr=0.0.0.0:12345 --storage.path=/var/lib/alloy/data /etc/alloy/edge.alloy
